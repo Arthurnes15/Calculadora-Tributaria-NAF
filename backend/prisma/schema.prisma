@@ -4,15 +4,17 @@ datasource db {
 }
 
 generator client {
-  provider = "prisma-client-js"
+  provider      = "prisma-client-js"
+  output        = "../generated/prisma"
+  binaryTargets = ["native", "linux-musl-openssl-3.0.x"]
 }
 
 model User {
-  id        String     @id @default(uuid())
+  id        String    @id @default(uuid())
   name      String
-  email     String     @unique
+  email     String    @unique
   password  String
-  createdAt DateTime   @default(now())
+  createdAt DateTime  @default(now())
   calculos  Calculo[]
 
   @@map("users")
@@ -27,7 +29,7 @@ model Calculo {
   custos         Float?
   impostoPF      Float
   impostoPJ      Float
-  melhorOpcao    String   // "PF" ou "PJ"
+  melhorOpcao    String // "PF" ou "PJ"
   economiaMensal Float
   createdAt      DateTime @default(now())
 
