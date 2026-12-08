@@ -19,6 +19,22 @@ app.get('/', (req, res) => {
   });
 });
 
+// Responde com 404 quando nenhuma rota cadastrada atende à requisição.
+app.use((req, res) => {
+  res.status(404).json({ error: "Recurso não encontrado." });
+});
+
+// Centraliza erros inesperados e mantém o formato padrão das respostas de erro.
+app.use((error, req, res, next) => {
+  // Delega ao Express se a resposta já começou e não pode mais ser enviada.
+  if (res.headersSent) {
+    return next(error);
+  }
+
+  console.error("Erro não tratado na API:", error);
+  return res.status(500).json({ error: "Erro interno do servidor." });
+});
+
 app.listen(PORT, () => {
   console.log(`Servidor Express rodando na porta ${PORT}`);
 });
