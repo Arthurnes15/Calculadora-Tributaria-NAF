@@ -10,21 +10,20 @@ generator client {
 }
 
 model User {
-  id        String    @id @default(uuid())
+  id        String      @id @default(uuid())
   name      String
-  email     String    @unique
+  email     String      @unique
   password  String
-  createdAt DateTime  @default(now())
-  calculos  Calculo[]
+  createdAt DateTime    @default(now())
+  calculos  Simulacao[]
 
   @@map("users")
 }
 
-model Calculo {
+model Simulacao {
   id             String   @id @default(uuid())
   userId         String
-  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  tipoProfissao  String
+  profissaoId    String
   faturamento    Float
   custos         Float?
   impostoPF      Float
@@ -33,5 +32,111 @@ model Calculo {
   economiaMensal Float
   createdAt      DateTime @default(now())
 
-  @@map("calculos")
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  profissao Profissao @relation(fields: [profissaoId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+
+  @@map("simulacoes")
+}
+
+model Profissao {
+  id           String        @id @default(uuid())
+  nome         String        @unique
+  usaFatorR    Boolean       @default(false)
+  simulacoes   Simulacao[]
+  issAliquotas IssAliquota[]
+
+  @@map("profissoes")
+}
+
+// Valores aceitos (controlados em constantes JS (arquivo contants/aspectosTributos.js) e por CHECK no arquivo sql da migration add_tributos_e_profissoes):
+// esfera:        FEDERAL | ESTADUAL | MUNICIPAL
+// regime:        GERAL | SIMPLES_NACIONAL | LUCRO_PRESUMIDO | LUCRO_REAL | PESSOA_FISICA
+// periodicidade: MENSAL | ANUAL
+// atividade: GERAL | SERVICOS | HOSPITALAR | COMERCIO_INDUSTRIA
+// tipoAliquota: ALIQUOTA | ADICIONAL | PRESUNCAO
+
+model Tributo {
+  id        String   @id @default(uuid())
+  codigo    String   @unique // "IRPF", "INSS_CI", "ISS", "PIS"...
+  nome      String
+  esfera    String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  faixas       FaixaTributo[]
+  aliquotas    AliquotaTributo[]
+  valoresFixos ValorFixoTributo[]
+
+  @@map("tributos")
+}
+
+model FaixaTributo {
+  id             String    @id @default(uuid())
+  tributoId      String
+  tributo        Tributo   @relation(fields: [tributoId], references: [id], onDelete: Cascade)
+  vigenciaInicio DateTime  @db.Date
+  vigenciaFim    DateTime? @db.Date
+  limiteInferior Decimal   @db.Decimal(12, 2)
+  limiteSuperior Decimal?  @db.Decimal(12, 2) // null = sem teto
+  aliquota       Decimal   @db.Decimal(9, 6) // percentual
+  parcelaDeduzir Decimal   @default(0) @db.Decimal(12, 2)
+
+  @@map("faixas_tributo")
+}
+
+model AliquotaTributo {
+  id        String  @id @default(uuid())
+  tributoId String
+  tributo   Tributo @relation(fields: [tributoId], references: [id], onDelete: Cascade)
+
+  tipo      String // ALIQUOTA | ADICIONAL | PRESUNCAO
+  regime    String  @default("GERAL") // GERAL | LUCRO_PRESUMIDO | LUCRO_REAL ...
+  atividade String  @default("GERAL") // GERAL | SERVICOS | HOSPITALAR | COMERCIO_INDUSTRIA
+  base      String? // sobre o que incide, ex.: "LUCRO_PRESUMIDO"
+  descricao String? // texto livre (base legal, observações); o código não depende dele
+
+  aliquota       Decimal   @db.Decimal(9, 6) // fração
+  vigenciaInicio DateTime  @db.Date
+  vigenciaFim    DateTime? @db.Date
+
+  @@unique([tributoId, tipo, regime, atividade, vigenciaInicio])
+  @@map("aliquotas_tributo")
+}
+
+model ValorFixoTributo {
+  id             String    @id @default(uuid())
+  tributoId      String
+  tributo        Tributo   @relation(fields: [tributoId], references: [id], onDelete: Cascade)
+  aliquota       Decimal   @db.Decimal(9, 6) // percentual
+  periodicidade  String
+  vigenciaInicio DateTime  @db.Date
+  vigenciaFim    DateTime? @db.Date
+
+  @@map("valores_fixos_tributo")
+}
+
+model Municipio {
+  id   String @id @default(uuid())
+  nome String
+  uf   String @db.Char(2)
+
+  issAliquotas IssAliquota[]
+
+  @@map("municipios")
+}
+
+model IssAliquota {
+  id          String    @id @default(uuid())
+  municipioId String
+  profissaoId String
+  municipio   Municipio @relation(fields: [municipioId], references: [id], onDelete: Cascade)
+  profissao   Profissao @relation(fields: [profissaoId], references: [id], onDelete: Cascade)
+
+  aliquota       Decimal?  @db.Decimal(9, 6)
+  valorFixoAnual Decimal?  @db.Decimal(12, 2)
+  vigenciaInicio DateTime  @db.Date
+  vigenciaFim    DateTime? @db.Date
+
+  @@unique([municipioId, profissaoId, vigenciaInicio])
+  @@map("iss_aliquotas")
 }

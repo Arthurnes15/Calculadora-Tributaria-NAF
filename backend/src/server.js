@@ -12,10 +12,10 @@ app.use(express.json());
 app.use('/auth', authRoutes);
 app.use('/calculos', calculoRoutes);
 
-app.get('/', (req, res) => {
-  res.json({ 
-    status: "Sucesso",
-    message: "Backend da Calculadora NAF rodando com Express no Docker!" 
+app.get('/health', (req, res) => {
+  res.json({
+    status: 'Sucesso',
+    message: 'Backend da Calculadora NAF rodando com Express no Docker!',
   });
 });
 
