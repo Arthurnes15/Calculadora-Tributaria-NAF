@@ -1,3 +1,6 @@
+echo "Gerando o Prisma Client..."
+npx prisma generate
+
 echo "Executando migrações do Prisma..."
 npx prisma migrate deploy
 

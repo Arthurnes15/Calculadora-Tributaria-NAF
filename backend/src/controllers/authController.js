@@ -3,7 +3,7 @@ const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 
 const authController = {
-  register: async (req, res) => {
+  register: async (req, res, next) => {
     try {
       const { name, email, password } = req.body;
 
@@ -43,11 +43,12 @@ const authController = {
 
     } catch (error) {
       console.error("Erro no cadastro:", error);
-      return res.status(500).json({ error: "Erro interno do servidor ao criar usuário." });
+      // Encaminha falhas inesperadas para o middleware central de erros.
+      return next(error);
     }
   },
 
-login: async (req, res) => {
+  login: async (req, res, next) => {
     try {
       const { email, password } = req.body;
 
@@ -70,8 +71,8 @@ login: async (req, res) => {
       }
 
       const token = jwt.sign(
-        { id: user.id }, 
-        process.env.JWT_SECRET || 'fallback_secret', 
+        { id: user.id },
+        process.env.JWT_SECRET || 'fallback_secret',
         { expiresIn: '1d' }
       );
 
@@ -87,7 +88,28 @@ login: async (req, res) => {
 
     } catch (error) {
       console.error("Erro no login:", error);
-      return res.status(500).json({ error: "Erro interno do servidor ao realizar login." });
+      // Encaminha falhas inesperadas para o middleware central de erros.
+      return next(error);
+    }
+  },
+  me: async (req, res, next) => {
+    const prisma = require('../config/prisma');
+
+    try {
+      const user = await prisma.user.findUnique({
+        where: { id: req.userId },
+        select: { id: true, name: true, email: true }
+      });
+
+      if (!user) {
+        // Informa que o usuário associado ao token não existe mais.
+        return res.status(404).json({ error: "Usuário não encontrado." });
+      }
+
+      return res.json({ message: "Você está autenticado!", user });
+    } catch (error) {
+      // Deixa o middleware central responder a falhas inesperadas na consulta.
+      return next(error);
     }
   }
 };
