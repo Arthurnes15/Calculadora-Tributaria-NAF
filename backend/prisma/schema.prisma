@@ -26,10 +26,14 @@ model Simulacao {
   profissaoId    String
   faturamento    Float
   custos         Float?
+  folha12        Float?
+  receita12      Float?
+  proLabore      Float?
   impostoPF      Float
   impostoPJ      Float
   melhorOpcao    String // "PF" ou "PJ"
   economiaMensal Float
+  memoriaCalculo Json?
   createdAt      DateTime @default(now())
 
   user      User      @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: Cascade)

@@ -1,14 +1,5 @@
-/*
-  Warnings:
-
-  - You are about to drop the `calculos` table. If the table is not empty, all the data it contains will be lost.
-
-*/
 -- DropForeignKey
 ALTER TABLE "calculos" DROP CONSTRAINT "calculos_userId_fkey";
-
--- DropTable
-DROP TABLE "calculos";
 
 -- CreateTable
 CREATE TABLE "simulacoes" (
@@ -34,6 +25,64 @@ CREATE TABLE "profissoes" (
 
     CONSTRAINT "profissoes_pkey" PRIMARY KEY ("id")
 );
+
+INSERT INTO "profissoes" ("id", "nome", "usaFatorR")
+VALUES
+    (gen_random_uuid()::text, 'Psicólogo', false),
+    (gen_random_uuid()::text, 'Arquiteto', false),
+    (gen_random_uuid()::text, 'Advogado', false),
+    (gen_random_uuid()::text, 'Médico', true),
+    (gen_random_uuid()::text, 'Dentista', true);
+
+DO $$
+BEGIN
+    IF EXISTS (
+        SELECT 1
+        FROM "calculos"
+        WHERE lower(trim("tipoProfissao")) NOT IN (
+            'psicologo', 'psicólogo', 'arquiteto', 'advogado',
+            'medico', 'médico', 'dentista'
+        )
+    ) THEN
+        RAISE EXCEPTION 'A tabela calculos contém profissões sem correspondência em profissoes.';
+    END IF;
+END $$;
+
+INSERT INTO "simulacoes" (
+    "id",
+    "userId",
+    "profissaoId",
+    "faturamento",
+    "custos",
+    "impostoPF",
+    "impostoPJ",
+    "melhorOpcao",
+    "economiaMensal",
+    "createdAt"
+)
+SELECT
+    c."id",
+    c."userId",
+    p."id",
+    c."faturamento",
+    c."custos",
+    c."impostoPF",
+    c."impostoPJ",
+    c."melhorOpcao",
+    c."economiaMensal",
+    c."createdAt"
+FROM "calculos" c
+JOIN "profissoes" p ON p."nome" = CASE lower(trim(c."tipoProfissao"))
+    WHEN 'psicologo' THEN 'Psicólogo'
+    WHEN 'psicólogo' THEN 'Psicólogo'
+    WHEN 'arquiteto' THEN 'Arquiteto'
+    WHEN 'advogado' THEN 'Advogado'
+    WHEN 'medico' THEN 'Médico'
+    WHEN 'médico' THEN 'Médico'
+    WHEN 'dentista' THEN 'Dentista'
+END;
+
+DROP TABLE "calculos";
 
 -- CreateTable
 CREATE TABLE "tributos" (

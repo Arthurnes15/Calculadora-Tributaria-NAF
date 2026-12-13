@@ -2,6 +2,7 @@ const express = require('express');
 const cors = require('cors');
 const authRoutes = require('./routes/authRoutes');
 const calculoRoutes = require('./routes/calculoRoutes');
+const simulacaoRoutes = require('./routes/simulacaoRoutes');
 
 const app = express();
 const PORT = process.env.BACKEND_PORT || 3000;
@@ -11,6 +12,7 @@ app.use(express.json());
 
 app.use('/auth', authRoutes);
 app.use('/calculos', calculoRoutes);
+app.use('/simulacoes', simulacaoRoutes);
 
 app.get('/health', (req, res) => {
   res.json({
@@ -21,7 +23,7 @@ app.get('/health', (req, res) => {
 
 // Responde com 404 quando nenhuma rota cadastrada atende à requisição.
 app.use((req, res) => {
-  res.status(404).json({ error: "Recurso não encontrado." });
+  res.status(404).json({ error: 'Recurso não encontrado.' });
 });
 
 // Centraliza erros inesperados e mantém o formato padrão das respostas de erro.
@@ -31,8 +33,8 @@ app.use((error, req, res, next) => {
     return next(error);
   }
 
-  console.error("Erro não tratado na API:", error);
-  return res.status(500).json({ error: "Erro interno do servidor." });
+  console.error('Erro não tratado na API:', error);
+  return res.status(500).json({ error: 'Erro interno do servidor.' });
 });
 
 app.listen(PORT, () => {
