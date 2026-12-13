@@ -37,6 +37,7 @@ const {
   INSS_NORMAL,
   INSS_SIMPLIFICADO,
   INSS_BAIXA_RENDA_MEI,
+  INSS_PRO_LABORE,
 } = require('../src/constants/valoresInss');
 const { VIGENCIA } = require('../src/constants/vigenciaParametrosTributarios');
 const { PROFISSOES } = require('../src/constants/profissoes');
@@ -270,6 +271,15 @@ async function main() {
       esfera: Esfera.FEDERAL,
     },
     INSS_NORMAL,
+    VIGENCIA.INSS,
+  );
+  await seedTributoComFaixas(
+    {
+      codigo: 'INSS_PRO_LABORE',
+      nome: 'INSS - Pró-Labore 11% (sócio)',
+      esfera: Esfera.FEDERAL,
+    },
+    INSS_PRO_LABORE,
     VIGENCIA.INSS,
   );
   await seedTributoComFaixas(
