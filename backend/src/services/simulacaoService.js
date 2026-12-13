@@ -1,4 +1,8 @@
 const { SALARIO_MINIMO_2026 } = require('../constants/salarioVigente');
+const {
+  arredondarValorMonetario,
+} = require('../utils/arredondarValorMonetario');
+const { validarDecimal } = require('../utils/validarDecimal');
 
 const TETO_INSS_2026 = 8475.55;
 const DEDUCAO_SIMPLIFICADA_MENSAL = 607.2;
@@ -10,18 +14,10 @@ const REDUTOR_IRPF = Object.freeze({
   fator: 0.133145,
 });
 
-function arredondar(valor) {
-  return Math.round((valor + Number.EPSILON) * 100) / 100;
-}
-
-function numero(decimal) {
-  return decimal === null || decimal === undefined ? null : Number(decimal);
-}
-
 function buscarFaixa(faixas, base) {
   return faixas.find((faixa, index) => {
-    const limiteInferior = numero(faixa.limiteInferior) || 0;
-    const limiteSuperior = numero(faixa.limiteSuperior);
+    const limiteInferior = validarDecimal(faixa.limiteInferior) || 0;
+    const limiteSuperior = validarDecimal(faixa.limiteSuperior);
     return (
       (base > limiteInferior || (index === 0 && base === limiteInferior)) &&
       (limiteSuperior === null || base <= limiteSuperior)
@@ -43,7 +39,8 @@ function calcularIRPF(rendaMensal, custosMensais, faixas) {
 
   const impostoAntesRedutor = Math.max(
     0,
-    base * numero(faixa.aliquota) - numero(faixa.parcelaDeduzir),
+    base * validarDecimal(faixa.aliquota) -
+    validarDecimal(faixa.parcelaDeduzir),
   );
   const redutorAplicavel =
     rendaMensal <= REDUTOR_IRPF.limiteIntegral
@@ -52,18 +49,20 @@ function calcularIRPF(rendaMensal, custosMensais, faixas) {
         ? REDUTOR_IRPF.constante - REDUTOR_IRPF.fator * rendaMensal
         : 0;
   const redutor = Math.min(impostoAntesRedutor, Math.max(0, redutorAplicavel));
-  const imposto = arredondar(Math.max(0, impostoAntesRedutor - redutor));
+  const imposto = arredondarValorMonetario(
+    Math.max(0, impostoAntesRedutor - redutor),
+  );
 
   return {
     rendaMensal,
     custosMensais,
-    deducaoUtilizada: arredondar(deducaoUtilizada),
-    base: arredondar(base),
-    faixa: `${(numero(faixa.aliquota) * 100).toLocaleString('pt-BR')}%`,
-    aliquota: numero(faixa.aliquota),
-    parcelaDeduzir: numero(faixa.parcelaDeduzir),
-    impostoAntesRedutor: arredondar(impostoAntesRedutor),
-    redutorLei15270: arredondar(redutor),
+    deducaoUtilizada: arredondarValorMonetario(deducaoUtilizada),
+    base: arredondarValorMonetario(base),
+    faixa: `${(validarDecimal(faixa.aliquota) * 100).toLocaleString('pt-BR')}%`,
+    aliquota: validarDecimal(faixa.aliquota),
+    parcelaDeduzir: validarDecimal(faixa.parcelaDeduzir),
+    impostoAntesRedutor: arredondarValorMonetario(impostoAntesRedutor),
+    redutorLei15270: arredondarValorMonetario(redutor),
     imposto,
   };
 }
@@ -84,13 +83,13 @@ function calcularSimples(rendaMensal, receita12, folha12, profissao, faixas) {
     );
   }
 
-  const aliquotaNominal = numero(faixa.aliquota);
-  const parcelaDeduzir = numero(faixa.parcelaDeduzir);
+  const aliquotaNominal = validarDecimal(faixa.aliquota);
+  const parcelaDeduzir = validarDecimal(faixa.parcelaDeduzir);
   const aliquotaEfetiva = Math.max(
     0,
     (receita12 * aliquotaNominal - parcelaDeduzir) / receita12,
   );
-  const das = arredondar(rendaMensal * aliquotaEfetiva);
+  const das = arredondarValorMonetario(rendaMensal * aliquotaEfetiva);
 
   return {
     anexo,
@@ -135,11 +134,13 @@ function calcularComparativo({
         : proLabore,
     ),
   );
-  const inss = arredondar(baseINSS * 0.11);
-  const cbs = arredondar(rendaMensal * aliquotaCBS);
-  const ibs = arredondar(rendaMensal * aliquotaIBS);
-  const impostoPJ = arredondar(simples.das + inss + cbs + ibs);
-  const economiaMensal = arredondar(Math.abs(impostoPJ - pf.imposto));
+  const inss = arredondarValorMonetario(baseINSS * 0.11);
+  const cbs = arredondarValorMonetario(rendaMensal * aliquotaCBS);
+  const ibs = arredondarValorMonetario(rendaMensal * aliquotaIBS);
+  const impostoPJ = arredondarValorMonetario(simples.das + inss + cbs + ibs);
+  const economiaMensal = arredondarValorMonetario(
+    Math.abs(impostoPJ - pf.imposto),
+  );
   const melhorOpcao = impostoPJ < pf.imposto ? 'PJ' : 'PF';
 
   return {
@@ -153,8 +154,9 @@ function calcularComparativo({
       parcelaDeduzir: simples.parcelaDeduzir,
       aliquotaEfetiva: simples.aliquotaEfetiva,
       simplesNacional: simples.das,
-      proLabore: proLabore === null ? null : arredondar(proLabore),
-      baseINSS: arredondar(baseINSS),
+      proLabore:
+        proLabore === null ? null : arredondarValorMonetario(proLabore),
+      baseINSS: arredondarValorMonetario(baseINSS),
       aliquotaINSS: 0.11,
       inss,
       transicaoCBS: {
