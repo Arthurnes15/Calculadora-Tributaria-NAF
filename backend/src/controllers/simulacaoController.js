@@ -1,20 +1,10 @@
 const prisma = require('../config/prisma');
 const { parseNumericInput } = require('../utils/parseNumericInput');
 const { calcularComparativo } = require('../services/simulacaoService');
+const { valorPresente } = require('../utils/valorPresente');
+const { normalizarString } = require('../utils/normalizarString');
 
 const DATA_REFERENCIA = new Date('2026-01-01T00:00:00.000Z');
-
-function valorPresente(valor) {
-  return valor !== undefined && valor !== null && valor !== '';
-}
-
-function normalizarNome(valor) {
-  return valor
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .trim()
-    .toLocaleLowerCase('pt-BR');
-}
 
 function faixasAtivas(faixas) {
   return faixas.map((faixa) => ({
@@ -55,14 +45,13 @@ const simulacaoSelect = {
 const simulacaoController = {
   create: async (req, res, next) => {
     try {
-      const body = req.body || {};
-      const nomeProfissao = body.profissao ?? body.tipoProfissao;
-      const rendaEntrada = body.rendaMensal ?? body.faturamento;
-      const custosEntrada = body.custosMensais ?? body.custos ?? 0;
-      const folha12Entrada = body.folha12;
-      const folhaMensalEntrada = body.folhaPagamento;
-      const proLaboreEntrada = body.proLabore;
-      const receita12Entrada = body.receita12;
+      const nomeProfissao = req.body.profissao ?? req.body.tipoProfissao;
+      const rendaEntrada = req.body.rendaMensal ?? req.body.faturamento;
+      const custosEntrada = req.body.custosMensais ?? req.body.custos ?? 0;
+      const folha12Entrada = req.body.folha12;
+      const folhaMensalEntrada = req.body.folhaPagamento;
+      const proLaboreEntrada = req.body.proLabore;
+      const receita12Entrada = req.body.receita12;
 
       if (typeof nomeProfissao !== 'string' || !nomeProfissao.trim()) {
         return erroValidacao(res, 'Profissão é obrigatória.');
@@ -98,7 +87,8 @@ const simulacaoController = {
         select: { id: true, nome: true, usaFatorR: true },
       });
       const profissao = profissoesEncontradas.find(
-        (item) => normalizarNome(item.nome) === normalizarNome(nomeProfissao),
+        (item) =>
+          normalizarString(item.nome) === normalizarString(nomeProfissao),
       );
       if (!profissao) {
         return res.status(404).json({ error: 'Profissão não cadastrada.' });
