@@ -3,13 +3,12 @@ import Navbar from "../components/Navbar";
 import Footer from "../components/Footer";
 import { useNavigate } from "react-router-dom";
 import api from "../services/api";
-// ADICIONADO: cálculo do Fator R e formatação da alíquota
-import { calcularFatorR, formatarAliquota } from "../utils/fatorR";
 
 export default function CalculoPJ() {
   const [renda, setRenda] = useState("");
   const [errors, setErrors] = useState({});
   const [resultado, setResultado] = useState(null);
+  const [erroCalculo, setErroCalculo] = useState("");
   const [isVisible, setIsVisible] = useState(false);
 
   const [mostrarEmail, setMostrarEmail] = useState(false);
@@ -52,52 +51,27 @@ export default function CalculoPJ() {
   // Profissões que usam Fator R
   const profissoesFatorR = ["medico", "dentista"];
 
-  const rendaNum = parseFloat(renda);
-  const folhaNum = parseFloat(folha12);
-  const receitaNum = parseFloat(receita12);
+  const rendaNum = Number(renda);
+  const folhaNum = folha12 === "" ? Number.NaN : Number(folha12);
+  const receitaNum = receita12 === "" ? Number.NaN : Number(receita12);
 
   const validateForm = () => {
     const newErrors = {};
 
-    if (!rendaNum) {
+    if (!Number.isFinite(rendaNum) || rendaNum <= 0) {
       inputRendaMensalRef.current.focus();
-      newErrors.renda = "Por favor, preencha o campo de renda.";
-    } else if (rendaNum <= 0) {
-      inputRendaMensalRef.current.focus();
-      newErrors.renda = "A renda mensal deve ser maior que zero";
-    } else if (rendaNum > 15000) {
-      inputRendaMensalRef.current.focus();
-      newErrors.renda = "A renda mensal máxima permitido é R$ 15.000,00";
-    } else if (isNaN(rendaNum)) {
-      inputRendaMensalRef.current.focus();
-      newErrors.renda = "Por favor, insira valores válidos.";
+      newErrors.renda = "Informe uma renda mensal válida maior que zero.";
     }
 
     if (profissoesFatorR.includes(profissao)) {
-      if (!folhaNum) {
+      if (!Number.isFinite(folhaNum) || folhaNum < 0) {
         inputFolhaRef.current.focus();
-        newErrors.folha12 = "Por favor, preencha o campo de folha.";
-      } else if (folhaNum <= 0) {
-        inputFolhaRef.current.focus();
-        newErrors.folha12 = "A folha mais deve ser maior que zero";
-      } else if (isNaN(folhaNum)) {
-        inputFolhaRef.current.focus();
-        newErrors.folha12 = "Por favor, insira valores válidos";
+        newErrors.folha12 = "Informe uma folha válida e não negativa.";
       }
 
-      if (!receitaNum) {
+      if (!Number.isFinite(receitaNum) || receitaNum <= 0) {
         inputReceitaRef.current.focus();
-        newErrors.receita12 = "Por favor, preencha o campo de receita bruta.";
-      } else if (receitaNum <= 0) {
-        inputReceitaRef.current.focus();
-        newErrors.receita12 = "A receita bruta deve ser maior que zero";
-      } else if (receitaNum > 4800000) {
-        inputReceitaRef.current.focus();
-        newErrors.receita12 =
-          "A receita bruta máxima permitida é R$ 4.800.000,00, conforme limite do Simples Nacional";
-      } else if (isNaN(receitaNum)) {
-        inputReceitaRef.current.focus();
-        newErrors.receita12 = "Por favor, insira valores válidos";
+        newErrors.receita12 = "Informe uma receita válida maior que zero.";
       }
     }
 
@@ -113,65 +87,30 @@ export default function CalculoPJ() {
     }
 
     setErrors({});
-
-    // Fator R, só para as profissões da lista
-    let infoFatorR = null;
-    if (profissoesFatorR.includes(profissao)) {
-      infoFatorR = calcularFatorR(folhaNum, receitaNum);
-    }
+    setErroCalculo("");
+    setResultado(null);
 
     setCarregando(true);
 
     try {
-      const response = await api.post("/calculos", {
-        tipoProfissao: profissao,
-        faturamento: rendaNum,
-        custos: 0,
-        // ADICIONADO: o servidor usa a folha e a receita de 12 meses para o Fator R
-        folha12: infoFatorR ? parseFloat(folha12) : undefined,
-        receita12: infoFatorR ? parseFloat(receita12) : undefined,
+      const response = await api.post("/simulacoes", {
+        profissao,
+        rendaMensal: rendaNum,
+        custosMensais: 0,
+        ...(profissoesFatorR.includes(profissao) && {
+          folha12: folhaNum,
+          receita12: receitaNum,
+        }),
       });
-
-      const { impostoPJ } = response.data.calculo;
-
-      let simples = 0;
-      let aliquota = "";
-
-      if (profissao === "advogado") {
-        simples = rendaNum * 0.045;
-        aliquota = "4,5%";
-      } else if (infoFatorR) {
-        // ADICIONADO: alíquota efetiva pela tabela do anexo e pela receita dos 12 meses
-        simples = rendaNum * infoFatorR.aliquotaEfetiva;
-        aliquota = formatarAliquota(infoFatorR.aliquotaEfetiva);
-      } else {
-        simples = rendaNum * 0.06;
-        aliquota = "6%";
-      }
-
-      const salario28 = rendaNum * 0.28;
-      const salarioMin = 1621;
-      const salarioBase = salario28 < salarioMin ? salarioMin : salario28;
-      const inss = salarioBase * 0.11;
-
-      setResultado({
-        simples,
-        aliquota,
-        salarioBase,
-        inss,
-        total: infoFatorR ? simples + inss : impostoPJ,
-        // Ficam undefined nas profissões sem Fator R
-        fatorR: infoFatorR?.fatorR,
-        anexo: infoFatorR?.anexo,
-      });
+      setResultado(response.data.comparativo.pj);
 
       setMostrarEmail(false);
       setMensagemEnvio("");
     } catch (error) {
       console.error("Erro ao salvar cálculo PJ:", error);
-      const msg =
-        error.response?.data?.error || "Erro ao processar cálculo no servidor.";
-      setResultado(msg);
+      setErroCalculo(
+        error.response?.data?.error || "Erro ao processar cálculo no servidor.",
+      );
     } finally {
       setCarregando(false);
     }
@@ -279,7 +218,6 @@ export default function CalculoPJ() {
                 value={renda}
                 ref={inputRendaMensalRef}
                 onChange={(e) => setRenda(e.target.value)}
-                max="15000"
                 placeholder="Ex: 3000"
                 className={`w-full border border-naf-gray px-4 py-2 rounded-xl focus:ring-2 focus:ring-naf-blue ${errors.renda ? "focus:ring-naf-red" : ""} outline-none transition delay-[80ms] duration-[400ms] ease-in-out hover:shadow-sm`}
                 aria-invalid={errors.renda}
@@ -429,6 +367,12 @@ export default function CalculoPJ() {
               </button>
             </div>
 
+            {erroCalculo && (
+              <p role="alert" className="text-naf-red text-sm font-medium">
+                {erroCalculo}
+              </p>
+            )}
+
             {resultado && (
               <div
                 className={`bg-gray-50 border border-naf-gray/20 rounded-xl shadow-inner mt-4 p-5 transition-all duration-[700ms] ease-out delay-[200ms] ${isVisible ? "opacity-100 translate-y-0" : "opacity-0"}`}
@@ -436,19 +380,33 @@ export default function CalculoPJ() {
                 <>
                   <div className="space-y-2 text-sm text-naf-blue">
                     <p>
-                      <strong>Simples Nacional ({resultado.aliquota}):</strong>{" "}
-                      R$ {resultado.simples.toFixed(2)}
+                      <strong>
+                        Simples Nacional (
+                        {(resultado.aliquotaEfetiva * 100).toLocaleString(
+                          "pt-BR",
+                          { maximumFractionDigits: 2 },
+                        )}
+                        %):
+                      </strong>{" "}
+                      R$ {resultado.simplesNacional.toFixed(2)}
                     </p>
                     <p>
                       <strong>Pró-labore base:</strong> R${" "}
-                      {resultado.salarioBase.toFixed(2)}
+                      {resultado.baseINSS.toFixed(2)}
                     </p>
                     <p>
                       <strong>INSS (11%):</strong> R${" "}
                       {resultado.inss.toFixed(2)}
                     </p>
-                    {/* ADICIONADO: só aparece quando há Fator R */}
-                    {resultado.fatorR !== undefined && (
+                    <p>
+                      <strong>CBS (transição):</strong> R${" "}
+                      {resultado.transicaoCBS.valor.toFixed(2)}
+                    </p>
+                    <p>
+                      <strong>IBS (transição):</strong> R${" "}
+                      {resultado.transicaoIBS.valor.toFixed(2)}
+                    </p>
+                    {resultado.fatorR !== null && (
                       <>
                         <p>
                           <strong>Fator R:</strong>{" "}

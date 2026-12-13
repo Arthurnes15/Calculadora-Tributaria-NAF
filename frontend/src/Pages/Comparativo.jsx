@@ -4,14 +4,14 @@ import Footer from "../components/Footer";
 import { useNavigate } from "react-router-dom";
 import html2pdf from "html2pdf.js";
 import api from "../services/api";
-// ADICIONADO: cálculo do Fator R e formatação da alíquota
-import { calcularFatorR, formatarAliquota } from "../utils/fatorR";
 
 export default function Comparativo() {
   const [renda, setRenda] = useState("");
   const [custos, setCustos] = useState("");
-  const [errors, setErrors] = useState("");
+  const [errors, setErrors] = useState({});
   const [resultado, setResultado] = useState(null);
+  const [erroCalculo, setErroCalculo] = useState("");
+  const [calculando, setCalculando] = useState(false);
   const [isVisible, setIsVisible] = useState(false);
   const [showTooltipRenda, setShowTooltipRenda] = useState(false);
   const [showTooltipCustos, setShowTooltipCustos] = useState(false);
@@ -58,64 +58,35 @@ export default function Comparativo() {
   // Profissões que usam Fator R
   const profissoesFatorR = ["medico", "dentista"];
 
-  const rendaNum = parseFloat(renda);
-  const custosNum = parseFloat(custos);
-  const folhaNum = parseFloat(folha12);
-  const receitaNum = parseFloat(receita12);
+  const rendaNum = Number(renda);
+  const custosNum = custos === "" ? 0 : Number(custos);
+  const folhaNum = folha12 === "" ? Number.NaN : Number(folha12);
+  const receitaNum = receita12 === "" ? Number.NaN : Number(receita12);
 
   const validateForm = () => {
     const newErrors = {};
 
-    if (!rendaNum) {
+    if (!Number.isFinite(rendaNum) || rendaNum <= 0) {
       inputRendaMensalRef.current.focus();
-      newErrors.renda = "Por favor, preencha o campo de renda.";
-    } else if (rendaNum <= 0) {
-      inputRendaMensalRef.current.focus();
-      newErrors.renda = "O valor da renda deve ser maior que zero";
-    } else if (rendaNum > 15000) {
-      inputRendaMensalRef.current.focus();
-      newErrors.renda = "A renda mensal máxima permitido é R$ 15.000,00";
-    } else if (isNaN(rendaNum)) {
-      inputRendaMensalRef.current.focus();
-      newErrors.custos = "Por favor, insira valores válidos.";
+      newErrors.renda = "Informe uma renda mensal válida maior que zero.";
     }
 
-    if (!custosNum) {
+    if (!Number.isFinite(custosNum) || custosNum < 0) {
       inputCustosRef.current.focus();
-      newErrors.custos = "Por favor, preencha o campo de despesas.";
-    } else if (custosNum <= 0) {
-      inputCustosRef.current.focus();
-      newErrors.custos = "O valor dos custos deve ser maior que zero";
-    } else if (isNaN(custosNum)) {
-      inputCustosRef.current.focus();
-      newErrors.custos = "Por favor, insira valores válidos.";
+      newErrors.custos = "Informe custos mensais válidos e não negativos.";
     }
 
     if (profissoesFatorR.includes(profissao)) {
-      if (!folhaNum) {
+      if (!Number.isFinite(folhaNum) || folhaNum < 0) {
         inputFolhaRef.current.focus();
-        newErrors.folha12 = "Por favor, preencha o campo de folha.";
-      } else if (folhaNum <= 0) {
-        inputFolhaRef.current.focus();
-        newErrors.folha12 = "A folha mais deve ser maior que zero";
-      } else if (isNaN(folhaNum)) {
-        inputFolhaRef.current.focus();
-        newErrors.folha12 = "Por favor, insira valores válidos";
+        newErrors.folha12 =
+          "Informe a folha acumulada dos últimos 12 meses, incluindo pró-labore.";
       }
 
-      if (!receitaNum) {
-        inputReceitaRef.current.focus();
-        newErrors.receita12 = "Por favor, preencha o campo de receita bruta.";
-      } else if (receitaNum <= 0) {
-        inputReceitaRef.current.focus();
-        newErrors.receita12 = "A receita bruta deve ser maior que zero";
-      } else if (receitaNum > 4800000) {
+      if (!Number.isFinite(receitaNum) || receitaNum <= 0) {
         inputReceitaRef.current.focus();
         newErrors.receita12 =
-          "A receita bruta máxima permitida é R$ 4.800.000,00, conforme limite do Simples Nacional";
-      } else if (isNaN(receitaNum)) {
-        inputReceitaRef.current.focus();
-        newErrors.receita12 = "Por favor, insira valores válidos";
+          "Informe uma receita bruta válida dos últimos 12 meses.";
       }
     }
 
@@ -131,117 +102,67 @@ export default function Comparativo() {
     }
 
     setErrors({});
-
-    // Fator R, só para as profissões da lista
-    let infoFatorR = null;
-    if (profissoesFatorR.includes(profissao)) {
-      const folhaNum = parseFloat(folha12);
-      const receitaNum = parseFloat(receita12);
-      if (isNaN(folhaNum) || folhaNum < 0 || isNaN(receitaNum)) {
-        setResultado(
-          "Informe a folha de pagamento (com pró-labore) e a receita bruta dos últimos 12 meses.",
-        );
-        return;
-      }
-      infoFatorR = calcularFatorR(folhaNum, receitaNum);
-
-      if (!infoFatorR) {
-        setResultado(
-          "A receita dos últimos 12 meses deve ser maior que zero e de até R$ 4.800.000 (limite do Simples Nacional).",
-        );
-        return;
-      }
-    }
+    setErroCalculo("");
+    setResultado(null);
+    setCalculando(true);
 
     try {
-      const response = await api.post("/calculos", {
-        tipoProfissao: profissao,
-        faturamento: rendaNum,
-        custos: custosNum,
-        // ADICIONADO: o servidor usa a folha e a receita de 12 meses para o Fator R
-        folha12: infoFatorR ? parseFloat(folha12) : undefined,
-        receita12: infoFatorR ? parseFloat(receita12) : undefined,
+      const response = await api.post("/simulacoes", {
+        profissao,
+        rendaMensal: rendaNum,
+        custosMensais: custosNum,
+        ...(profissoesFatorR.includes(profissao) && {
+          folha12: folhaNum,
+          receita12: receitaNum,
+        }),
       });
 
-      const { impostoPF, impostoPJ, melhorOpcao, economiaMensal } =
-        response.data.calculo;
-
-      const basePF = rendaNum - custosNum;
-      let faixaPF = "Isento";
-      let parcelaDedutivel = 0;
-
-      if (basePF <= 2428.8) faixaPF = "Isento";
-      else if (basePF <= 2826.65) {
-        faixaPF = "7,5%";
-        parcelaDedutivel = 182.16;
-      } else if (basePF <= 3751.05) {
-        faixaPF = "15%";
-        parcelaDedutivel = 394.16;
-      } else if (basePF <= 4664.68) {
-        faixaPF = "22,5%";
-        parcelaDedutivel = 675.49;
-      } else {
-        faixaPF = "27,5%";
-        parcelaDedutivel = 908.73;
-      }
-
-      let aliquotaPJ = profissao === "advogado" ? "4,5%" : "6%";
-      const salario28 = rendaNum * 0.28;
-      const salarioMin = 1621;
-      const salarioBase = salario28 < salarioMin ? salarioMin : salario28;
-      const inss = salarioBase * 0.11;
-
-      const siglaVencedora = melhorOpcao.includes("PJ") ? "PJ" : "PF";
-
-      // ADICIONADO: com Fator R, refaz a PJ e a comparação com a alíquota efetiva
-      let simplesPJ = rendaNum * (profissao === "advogado" ? 0.045 : 0.06);
-      let totalPJ = impostoPJ;
-      let melhor = melhorOpcao;
-      let sigla = siglaVencedora;
-      let economia = economiaMensal;
-
-      if (infoFatorR) {
-        simplesPJ = rendaNum * infoFatorR.aliquotaEfetiva;
-        aliquotaPJ = formatarAliquota(infoFatorR.aliquotaEfetiva);
-        totalPJ = simplesPJ + inss;
-        sigla = totalPJ < impostoPF ? "PJ" : "PF";
-        melhor = sigla === "PJ" ? "Pessoa Jurídica (PJ)" : "Pessoa Física (PF)";
-        economia = Math.abs(impostoPF - totalPJ);
-      }
+      const { comparativo, memoriaCalculo } = response.data;
+      const entradas = memoriaCalculo.entradas;
+      const { pf, pj } = comparativo;
 
       setResultado({
-        renda: rendaNum,
-        custos: custosNum,
+        renda: entradas.rendaMensal,
+        custos: entradas.custosMensais,
         pf: {
-          base: basePF,
-          faixa: faixaPF,
-          parcelaDedutivel,
-          imposto: impostoPF,
+          base: pf.base,
+          faixa: pf.faixa,
+          parcelaDedutivel: pf.parcelaDeduzir,
+          redutorLei15270: pf.redutorLei15270,
+          imposto: pf.imposto,
         },
         pj: {
-          simples: simplesPJ,
-          aliquota: aliquotaPJ,
-          salarioBase,
-          inss,
-          aliquotaInss: "11%",
-          total: totalPJ,
+          simples: pj.simplesNacional,
+          aliquota: `${(pj.aliquotaEfetiva * 100).toLocaleString("pt-BR", { maximumFractionDigits: 2 })}%`,
+          salarioBase: pj.baseINSS,
+          inss: pj.inss,
+          aliquotaInss: `${(pj.aliquotaINSS * 100).toLocaleString("pt-BR")}%`,
+          cbs: pj.transicaoCBS.valor,
+          cbsAliquota: `${(pj.transicaoCBS.aliquota * 100).toLocaleString("pt-BR")}%`,
+          ibs: pj.transicaoIBS.valor,
+          ibsAliquota: `${(pj.transicaoIBS.aliquota * 100).toLocaleString("pt-BR")}%`,
+          total: pj.total,
         },
-        maisVantajoso: melhor,
-        siglaVencedora: sigla,
-        diferenca: economia,
-        // ADICIONADO: ficam undefined nas profissões sem Fator R
-        fatorR: infoFatorR?.fatorR,
-        anexo: infoFatorR?.anexo,
+        maisVantajoso:
+          comparativo.melhorOpcao === "PJ"
+            ? "Pessoa Jurídica (PJ)"
+            : "Pessoa Física (PF)",
+        siglaVencedora: comparativo.melhorOpcao,
+        diferenca: comparativo.economiaMensal,
+        fatorR: pj.fatorR,
+        anexo: pj.anexo,
       });
 
       setMostrarEmail(false);
       setMensagemEnvio("");
     } catch (error) {
       console.error("Erro ao salvar comparativo no banco:", error);
-      const mensagemErro =
+      setErroCalculo(
         error.response?.data?.error ||
-        "Erro ao processar o comparativo no servidor.";
-      setResultado(mensagemErro);
+        "Erro ao processar o comparativo no servidor.",
+      );
+    } finally {
+      setCalculando(false);
     }
   };
 
@@ -421,9 +342,8 @@ export default function Comparativo() {
 
         {/* CONTAINER DOS INPUTS */}
         <div
-          className={`w-full max-w-4xl bg-white rounded-3xl shadow-xl border border-gray-200 transition-all duration-[700ms] ease-out delay-[400ms] ${
-            isVisible ? "opacity-100 translate-y-0" : "opacity-0 translate-y-6"
-          }`}
+          className={`w-full max-w-4xl bg-white rounded-3xl shadow-xl border border-gray-200 transition-all duration-[700ms] ease-out delay-[400ms] ${isVisible ? "opacity-100 translate-y-0" : "opacity-0 translate-y-6"
+            }`}
         >
           <div className="p-6 md:p-8 grid grid-cols-1 md:grid-cols-3 gap-6 items-end">
             <div className="w-full">
@@ -487,7 +407,6 @@ export default function Comparativo() {
                 value={renda}
                 ref={inputRendaMensalRef}
                 onChange={(e) => setRenda(e.target.value)}
-                max="15000"
                 placeholder="Ex: 5000"
                 className={`w-full border border-gray-300 px-4 py-3 rounded-xl focus:ring-2 focus:ring-naf-blue ${errors.renda ? "focus:ring-naf-red" : ""} outline-none transition`}
                 aria-invalid={errors.renda}
@@ -685,458 +604,505 @@ export default function Comparativo() {
           <div className="px-6 md:px-8 pb-8">
             <button
               onClick={calcularComparativo}
-              className="w-full bg-naf-red text-white mt-4 font-bold py-4 rounded-xl hover:bg-naf-red hover:scale-[1.01] focus:ring-4 focus:ring-naf-blue outline-none transition-all duration-[400ms] ease-out shadow-md text-lg cursor-pointer"
+              disabled={calculando}
+              className="w-full bg-naf-red text-white mt-4 font-bold py-4 rounded-xl hover:bg-naf-red hover:scale-[1.01] focus:ring-4 focus:ring-naf-blue outline-none transition-all duration-[400ms] ease-out shadow-md text-lg cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
             >
-              Analisar Vantagem Tributária
+              {calculando ? "Calculando..." : "Analisar Vantagem Tributária"}
             </button>
           </div>
 
-          {/* ÁREA DE RESULTADOS E PDF */}
-          {resultado && typeof resultado === "string" ? (
-            <p className="text-naf-red font-medium text-center pb-8">
-              {resultado}
+          {erroCalculo && (
+            <p
+              role="alert"
+              className="text-naf-red font-medium text-center pb-8"
+            >
+              {erroCalculo}
             </p>
-          ) : (
-            resultado && (
-              <div className="border-t border-gray-200 bg-gray-50 rounded-b-3xl">
+          )}
+
+          {/* ÁREA DE RESULTADOS E PDF */}
+          {resultado && (
+            <div className="border-t border-gray-200 bg-gray-50 rounded-b-3xl">
+              <div
+                id="resultado-comparativo"
+                className="p-6 md:p-8 bg-[#ffffff]"
+              >
+                <header className="mb-6 border-b-2 border-naf-blue pb-4 text-center">
+                  <p className="text-xs font-bold uppercase tracking-[0.16em] text-naf-red">
+                    Núcleo de Apoio Contábil e Fiscal
+                  </p>
+                  <h2 className="mt-1 text-xl font-extrabold text-naf-blue">
+                    NAF | Universidade Christus
+                  </h2>
+                  <p
+                    ref={dataEmissaoRef}
+                    className="mt-2 text-xs text-gray-600"
+                  >
+                    Data e hora registradas na emissão do PDF.
+                  </p>
+                  <p className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900">
+                    Os valores apresentados são estimativas para fins
+                    informativos e não substituem orientação contábil ou fiscal.
+                  </p>
+                </header>
+
                 <div
-                  id="resultado-comparativo"
-                  className="p-6 md:p-8 bg-[#ffffff]"
+                  className="mb-8 p-6 rounded-2xl border-2 text-center shadow-sm"
+                  style={{
+                    borderColor:
+                      resultado.siglaVencedora === "PJ" ? "#22c55e" : "#3b82f6",
+                    backgroundColor:
+                      resultado.siglaVencedora === "PJ" ? "#f0fdf4" : "#eff6ff",
+                  }}
                 >
-                  <header className="mb-6 border-b-2 border-naftext-naf-blue pb-4 text-center">
-                    <p className="text-xs font-bold uppercase tracking-[0.16em] text-nafring-naf-red">
-                      Núcleo de Apoio Contábil e Fiscal
-                    </p>
-                    <h2 className="mt-1 text-xl font-extrabold text-naf-blue">
-                      NAF | Universidade Christus
-                    </h2>
-                    <p
-                      ref={dataEmissaoRef}
-                      className="mt-2 text-xs text-gray-600"
-                    >
-                      Data e hora registradas na emissão do PDF.
-                    </p>
-                    <p className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900">
-                      Os valores apresentados são estimativas para fins
-                      informativos e não substituem orientação contábil ou
-                      fiscal.
-                    </p>
-                  </header>
+                  <h3 className="text-xl font-bold text-[#1f2937] mb-1">
+                    A melhor opção para você é:
+                  </h3>
+                  <p
+                    className="text-3xl font-extrabold mb-2"
+                    style={{
+                      color:
+                        resultado.siglaVencedora === "PJ"
+                          ? "#16a34a"
+                          : "#2563eb",
+                    }}
+                  >
+                    {resultado.maisVantajoso}
+                  </p>
+                  <p className="text-[#374151] font-medium">
+                    Atuando como {resultado.siglaVencedora}, você tem uma{" "}
+                    <span className="font-bold underline decoration-2">
+                      economia de R$ {resultado.diferenca.toFixed(2)}
+                    </span>{" "}
+                    todos os meses.
+                  </p>
+                </div>
+
+                <section className="mb-8 rounded-xl border border-gray-200 p-5">
+                  <h3 className="mb-4 text-center font-bold uppercase tracking-wider text-sm text-naf-blue">
+                    Comparativo mensal de tributos
+                  </h3>
+                  <div className="space-y-4">
+                    {[
+                      {
+                        nome: "Pessoa Física (PF)",
+                        valor: resultado.pf.imposto,
+                        cor: "#3b82f6",
+                      },
+                      {
+                        nome: "Pessoa Jurídica (PJ)",
+                        valor: resultado.pj.total,
+                        cor: "#16a34a",
+                      },
+                    ].map((item) => {
+                      const maiorValor = Math.max(
+                        resultado.pf.imposto,
+                        resultado.pj.total,
+                        1,
+                      );
+                      return (
+                        <div key={item.nome}>
+                          <div className="mb-1 flex justify-between gap-3 text-sm">
+                            <span className="font-semibold text-[#374151]">
+                              {item.nome}
+                            </span>
+                            <span className="font-bold text-naf-blue">
+                              R$ {item.valor.toFixed(2)}
+                            </span>
+                          </div>
+                          <div className="h-5 overflow-hidden rounded-full bg-gray-100">
+                            <div
+                              className="h-full rounded-full"
+                              style={{
+                                width: `${(item.valor / maiorValor) * 100}%`,
+                                backgroundColor: item.cor,
+                              }}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                  <p className="mt-3 text-center text-xs text-gray-500">
+                    Comparação dos valores mensais estimados na mesma escala.
+                  </p>
+                </section>
+
+                <h4 className="text-center font-bold text-naf-blue mb-4 uppercase tracking-wider text-sm">
+                  Resumo Detalhado dos Cálculos
+                </h4>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                  <div
+                    className="p-5 rounded-xl border-2 shadow-md"
+                    style={{
+                      borderColor:
+                        resultado.siglaVencedora === "PF"
+                          ? "#3b82f6"
+                          : "#e5e7eb",
+                      backgroundColor:
+                        resultado.siglaVencedora === "PF"
+                          ? "#ffffff"
+                          : "#f3f4f6",
+                      opacity: resultado.siglaVencedora === "PF" ? 1 : 0.7,
+                    }}
+                  >
+                    <h3 className="font-bold text-xl text-naf-blue mb-4 border-b border-[#e5e7eb] pb-2 flex items-center justify-between">
+                      Pessoa Física (PF){" "}
+                      {resultado.siglaVencedora === "PF" && (
+                        <span className="text-xs bg-[#eff6ff] text-[#1d4ed8] px-2 py-1 rounded-full uppercase">
+                          Recomendado
+                        </span>
+                      )}
+                    </h3>
+                    <div className="space-y-3 text-sm text-[#374151]">
+                      <div className="flex justify-between">
+                        <span>Base de Cálculo:</span>{" "}
+                        <span className="font-semibold">
+                          R$ {resultado.pf.base.toFixed(2)}
+                        </span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span>Faixa IRPF:</span>{" "}
+                        <span className="font-semibold">
+                          {resultado.pf.faixa}
+                        </span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span>Dedução Permitida:</span>{" "}
+                        <span className="font-semibold text-[#16a34a]">
+                          - R$ {resultado.pf.parcelaDedutivel.toFixed(2)}
+                        </span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span>Redutor Lei 15.270/2025:</span>{" "}
+                        <span className="font-semibold text-[#16a34a]">
+                          - R$ {resultado.pf.redutorLei15270.toFixed(2)}
+                        </span>
+                      </div>
+                    </div>
+                    <div className="mt-5 pt-3 border-t border-[#e5e7eb] flex justify-between items-end">
+                      <span className="font-bold text-naf-blue">
+                        Custo Mensal:
+                      </span>
+                      <span className="text-2xl font-black text-naf-red">
+                        R$ {resultado.pf.imposto.toFixed(2)}
+                      </span>
+                    </div>
+                  </div>
 
                   <div
-                    className="mb-8 p-6 rounded-2xl border-2 text-center shadow-sm"
+                    className="p-5 rounded-xl border-2 shadow-md"
                     style={{
                       borderColor:
                         resultado.siglaVencedora === "PJ"
                           ? "#22c55e"
-                          : "#3b82f6",
+                          : "#e5e7eb",
                       backgroundColor:
                         resultado.siglaVencedora === "PJ"
-                          ? "#f0fdf4"
-                          : "#eff6ff",
+                          ? "#ffffff"
+                          : "#f3f4f6",
+                      opacity: resultado.siglaVencedora === "PJ" ? 1 : 0.7,
                     }}
                   >
-                    <h3 className="text-xl font-bold text-[#1f2937] mb-1">
-                      A melhor opção para você é:
+                    <h3 className="font-bold text-xl text-naf-blue mb-4 border-b border-[#e5e7eb] pb-2 flex items-center justify-between">
+                      Pessoa Jurídica (PJ){" "}
+                      {resultado.siglaVencedora === "PJ" && (
+                        <span className="text-xs bg-[#f0fdf4] text-[#15803d] px-2 py-1 rounded-full uppercase">
+                          Recomendado
+                        </span>
+                      )}
                     </h3>
-                    <p
-                      className="text-3xl font-extrabold mb-2"
-                      style={{
-                        color:
-                          resultado.siglaVencedora === "PJ"
-                            ? "#16a34a"
-                            : "#2563eb",
-                      }}
-                    >
-                      {resultado.maisVantajoso}
-                    </p>
-                    <p className="text-[#374151] font-medium">
-                      Atuando como {resultado.siglaVencedora}, você tem uma{" "}
-                      <span className="font-bold underline decoration-2">
-                        economia de R$ {resultado.diferenca.toFixed(2)}
-                      </span>{" "}
-                      todos os meses.
-                    </p>
-                  </div>
-
-                  <section className="mb-8 rounded-xl border border-gray-200 p-5">
-                    <h3 className="mb-4 text-center font-bold uppercase tracking-wider text-sm text-naf-blue">
-                      Comparativo mensal de tributos
-                    </h3>
-                    <div className="space-y-4">
-                      {[
-                        {
-                          nome: "Pessoa Física (PF)",
-                          valor: resultado.pf.imposto,
-                          cor: "#3b82f6",
-                        },
-                        {
-                          nome: "Pessoa Jurídica (PJ)",
-                          valor: resultado.pj.total,
-                          cor: "#16a34a",
-                        },
-                      ].map((item) => {
-                        const maiorValor = Math.max(
-                          resultado.pf.imposto,
-                          resultado.pj.total,
-                          1,
-                        );
-                        return (
-                          <div key={item.nome}>
-                            <div className="mb-1 flex justify-between gap-3 text-sm">
-                              <span className="font-semibold text-[#374151]">
-                                {item.nome}
-                              </span>
-                              <span className="font-bold text-naf-blue">
-                                R$ {item.valor.toFixed(2)}
-                              </span>
-                            </div>
-                            <div className="h-5 overflow-hidden rounded-full bg-gray-100">
-                              <div
-                                className="h-full rounded-full"
-                                style={{
-                                  width: `${(item.valor / maiorValor) * 100}%`,
-                                  backgroundColor: item.cor,
-                                }}
-                              />
-                            </div>
+                    <div className="space-y-3 text-sm text-[#374151]">
+                      <div className="flex justify-between">
+                        <span>Simples ({resultado.pj.aliquota}):</span>{" "}
+                        <span className="font-semibold">
+                          R$ {resultado.pj.simples.toFixed(2)}
+                        </span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span>Pró-labore base:</span>{" "}
+                        <span className="font-semibold">
+                          R$ {resultado.pj.salarioBase.toFixed(2)}
+                        </span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span>INSS Mensal (11%):</span>{" "}
+                        <span className="font-semibold">
+                          R$ {resultado.pj.inss.toFixed(2)}
+                        </span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span>CBS (transição):</span>{" "}
+                        <span className="font-semibold">
+                          R$ {resultado.pj.cbs.toFixed(2)}
+                        </span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span>IBS (transição):</span>{" "}
+                        <span className="font-semibold">
+                          R$ {resultado.pj.ibs.toFixed(2)}
+                        </span>
+                      </div>
+                      {resultado.fatorR !== null && (
+                        <>
+                          <div className="flex justify-between">
+                            <span>Fator R:</span>{" "}
+                            <span className="font-semibold">
+                              {(resultado.fatorR * 100).toFixed(2)}%
+                            </span>
                           </div>
-                        );
-                      })}
+                          <div className="flex justify-between">
+                            <span>Anexo aplicado:</span>{" "}
+                            <span className="font-semibold">
+                              Anexo {resultado.anexo}
+                            </span>
+                          </div>
+                        </>
+                      )}
                     </div>
-                    <p className="mt-3 text-center text-xs text-gray-500">
-                      Comparação dos valores mensais estimados na mesma escala.
-                    </p>
-                  </section>
+                    <div className="mt-5 pt-3 border-t border-[#e5e7eb] flex justify-between items-end">
+                      <span className="font-bold text-naf-blue">
+                        Custo Mensal:
+                      </span>
+                      <span className="text-2xl font-black text-naf-red">
+                        R$ {resultado.pj.total.toFixed(2)}
+                      </span>
+                    </div>
+                  </div>
+                </div>
 
-                  <h4 className="text-center font-bold text-naf-blue mb-4 uppercase tracking-wider text-sm">
-                    Resumo Detalhado dos Cálculos
-                  </h4>
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                    <div
-                      className="p-5 rounded-xl border-2 shadow-md"
-                      style={{
-                        borderColor:
-                          resultado.siglaVencedora === "PF"
-                            ? "#3b82f6"
-                            : "#e5e7eb",
-                        backgroundColor:
-                          resultado.siglaVencedora === "PF"
-                            ? "#ffffff"
-                            : "#f3f4f6",
-                        opacity: resultado.siglaVencedora === "PF" ? 1 : 0.7,
-                      }}
-                    >
-                      <h3 className="font-bold text-xl text-naf-blue mb-4 border-b border-[#e5e7eb] pb-2 flex items-center justify-between">
-                        Pessoa Física (PF){" "}
-                        {resultado.siglaVencedora === "PF" && (
-                          <span className="text-xs bg-[#eff6ff] text-[#1d4ed8] px-2 py-1 rounded-full uppercase">
-                            Recomendado
-                          </span>
-                        )}
-                      </h3>
-                      <div className="space-y-3 text-sm text-[#374151]">
-                        <div className="flex justify-between">
-                          <span>Base de Cálculo:</span>{" "}
-                          <span className="font-semibold">
+                <section className="mt-8" style={{ breakBefore: "page" }}>
+                  <h3 className="mb-3 text-center font-bold uppercase tracking-wider text-sm text-naf-blue">
+                    Memória de cálculo mensal
+                  </h3>
+                  <div className="overflow-hidden rounded-xl border border-gray-200">
+                    <table className="w-full border-collapse text-left text-xs sm:text-sm">
+                      <thead className="bg-naf-blue text-white">
+                        <tr>
+                          <th className="p-3">Tributo</th>
+                          <th className="p-3">Base de cálculo</th>
+                          <th className="p-3">Alíquota aplicada</th>
+                          <th className="p-3 text-right">Valor estimado</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-gray-200 text-gray-700">
+                        <tr>
+                          <td className="p-3 font-semibold">IRPF (PF)</td>
+                          <td className="p-3">
                             R$ {resultado.pf.base.toFixed(2)}
-                          </span>
-                        </div>
-                        <div className="flex justify-between">
-                          <span>Faixa IRPF:</span>{" "}
-                          <span className="font-semibold">
-                            {resultado.pf.faixa}
-                          </span>
-                        </div>
-                        <div className="flex justify-between">
-                          <span>Dedução Permitida:</span>{" "}
-                          <span className="font-semibold text-[#16a34a]">
-                            - R$ {resultado.pf.parcelaDedutivel.toFixed(2)}
-                          </span>
-                        </div>
-                      </div>
-                      <div className="mt-5 pt-3 border-t border-[#e5e7eb] flex justify-between items-end">
-                        <span className="font-bold text-naf-blue">
-                          Custo Mensal:
-                        </span>
-                        <span className="text-2xl font-black text-nafring-naf-red">
-                          R$ {resultado.pf.imposto.toFixed(2)}
-                        </span>
-                      </div>
-                    </div>
-
-                    <div
-                      className="p-5 rounded-xl border-2 shadow-md"
-                      style={{
-                        borderColor:
-                          resultado.siglaVencedora === "PJ"
-                            ? "#22c55e"
-                            : "#e5e7eb",
-                        backgroundColor:
-                          resultado.siglaVencedora === "PJ"
-                            ? "#ffffff"
-                            : "#f3f4f6",
-                        opacity: resultado.siglaVencedora === "PJ" ? 1 : 0.7,
-                      }}
-                    >
-                      <h3 className="font-bold text-xl text-naf-blue mb-4 border-b border-[#e5e7eb] pb-2 flex items-center justify-between">
-                        Pessoa Jurídica (PJ){" "}
-                        {resultado.siglaVencedora === "PJ" && (
-                          <span className="text-xs bg-[#f0fdf4] text-[#15803d] px-2 py-1 rounded-full uppercase">
-                            Recomendado
-                          </span>
-                        )}
-                      </h3>
-                      <div className="space-y-3 text-sm text-[#374151]">
-                        <div className="flex justify-between">
-                          <span>Simples ({resultado.pj.aliquota}):</span>{" "}
-                          <span className="font-semibold">
+                          </td>
+                          <td className="p-3">
+                            {resultado.pf.faixa} (parcela a deduzir: R${" "}
+                            {resultado.pf.parcelaDedutivel.toFixed(2)})
+                          </td>
+                          <td className="p-3 text-right font-semibold">
+                            R$ {resultado.pf.imposto.toFixed(2)}
+                          </td>
+                        </tr>
+                        <tr>
+                          <td className="p-3 font-semibold">
+                            Redutor do IRPF (Lei 15.270/2025)
+                          </td>
+                          <td className="p-3">
+                            R$ {resultado.renda.toFixed(2)} (renda mensal)
+                          </td>
+                          <td className="p-3">Redutor aplicado</td>
+                          <td className="p-3 text-right font-semibold">
+                            R$ {resultado.pf.redutorLei15270.toFixed(2)}
+                          </td>
+                        </tr>
+                        <tr>
+                          <td className="p-3 font-semibold">
+                            Simples Nacional (PJ)
+                          </td>
+                          <td className="p-3">
+                            R$ {resultado.renda.toFixed(2)} (faturamento)
+                          </td>
+                          <td className="p-3">
+                            {resultado.pj.aliquota}
+                            {resultado.anexo
+                              ? ` (Anexo ${resultado.anexo})`
+                              : ""}
+                          </td>
+                          <td className="p-3 text-right font-semibold">
                             R$ {resultado.pj.simples.toFixed(2)}
-                          </span>
-                        </div>
-                        <div className="flex justify-between">
-                          <span>Pró-labore base:</span>{" "}
-                          <span className="font-semibold">
+                          </td>
+                        </tr>
+                        <tr>
+                          <td className="p-3 font-semibold">
+                            INSS sobre pró-labore (PJ)
+                          </td>
+                          <td className="p-3">
                             R$ {resultado.pj.salarioBase.toFixed(2)}
-                          </span>
-                        </div>
-                        <div className="flex justify-between">
-                          <span>INSS Mensal (11%):</span>{" "}
-                          <span className="font-semibold">
+                          </td>
+                          <td className="p-3">{resultado.pj.aliquotaInss}</td>
+                          <td className="p-3 text-right font-semibold">
                             R$ {resultado.pj.inss.toFixed(2)}
-                          </span>
-                        </div>
-                        {/* ADICIONADO: só aparece quando há Fator R */}
-                        {resultado.fatorR !== undefined && (
-                          <>
-                            <div className="flex justify-between">
-                              <span>Fator R:</span>{" "}
-                              <span className="font-semibold">
-                                {(resultado.fatorR * 100).toFixed(2)}%
-                              </span>
-                            </div>
-                            <div className="flex justify-between">
-                              <span>Anexo aplicado:</span>{" "}
-                              <span className="font-semibold">
-                                Anexo {resultado.anexo}
-                              </span>
-                            </div>
-                          </>
-                        )}
-                      </div>
-                      <div className="mt-5 pt-3 border-t border-[#e5e7eb] flex justify-between items-end">
-                        <span className="font-bold text-naf-blue">
-                          Custo Mensal:
-                        </span>
-                        <span className="text-2xl font-black text-nafring-naf-red">
-                          R$ {resultado.pj.total.toFixed(2)}
-                        </span>
-                      </div>
-                    </div>
+                          </td>
+                        </tr>
+                        <tr>
+                          <td className="p-3 font-semibold">CBS (transição)</td>
+                          <td className="p-3">
+                            R$ {resultado.renda.toFixed(2)} (faturamento)
+                          </td>
+                          <td className="p-3">{resultado.pj.cbsAliquota}</td>
+                          <td className="p-3 text-right font-semibold">
+                            R$ {resultado.pj.cbs.toFixed(2)}
+                          </td>
+                        </tr>
+                        <tr>
+                          <td className="p-3 font-semibold">IBS (transição)</td>
+                          <td className="p-3">
+                            R$ {resultado.renda.toFixed(2)} (faturamento)
+                          </td>
+                          <td className="p-3">{resultado.pj.ibsAliquota}</td>
+                          <td className="p-3 text-right font-semibold">
+                            R$ {resultado.pj.ibs.toFixed(2)}
+                          </td>
+                        </tr>
+                      </tbody>
+                    </table>
                   </div>
+                  <p className="mt-2 text-xs text-gray-500">
+                    A base tributável, as deduções e o redutor são os valores
+                    retornados pelo motor fiscal do servidor. CBS e IBS são
+                    exibidos separadamente segundo as alíquotas de transição.
+                    {resultado.fatorR !== null &&
+                      ` Fator R de ${(resultado.fatorR * 100).toFixed(2)}%, aplicado ao Anexo ${resultado.anexo}.`}
+                  </p>
+                </section>
+              </div>
 
-                  <section className="mt-8" style={{ breakBefore: "page" }}>
-                    <h3 className="mb-3 text-center font-bold uppercase tracking-wider text-sm text-naf-blue">
-                      Memória de cálculo mensal
-                    </h3>
-                    <div className="overflow-hidden rounded-xl border border-gray-200">
-                      <table className="w-full border-collapse text-left text-xs sm:text-sm">
-                        <thead className="bg-naftext-naf-blue text-white">
-                          <tr>
-                            <th className="p-3">Tributo</th>
-                            <th className="p-3">Base de cálculo</th>
-                            <th className="p-3">Alíquota aplicada</th>
-                            <th className="p-3 text-right">Valor estimado</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-gray-200 text-gray-700">
-                          <tr>
-                            <td className="p-3 font-semibold">IRPF (PF)</td>
-                            <td className="p-3">
-                              R$ {resultado.pf.base.toFixed(2)}
-                            </td>
-                            <td className="p-3">
-                              {resultado.pf.faixa} (parcela a deduzir: R${" "}
-                              {resultado.pf.parcelaDedutivel.toFixed(2)})
-                            </td>
-                            <td className="p-3 text-right font-semibold">
-                              R$ {resultado.pf.imposto.toFixed(2)}
-                            </td>
-                          </tr>
-                          <tr>
-                            <td className="p-3 font-semibold">
-                              Simples Nacional (PJ)
-                            </td>
-                            <td className="p-3">
-                              R$ {resultado.renda.toFixed(2)} (faturamento)
-                            </td>
-                            <td className="p-3">
-                              {resultado.pj.aliquota}
-                              {resultado.anexo
-                                ? ` (Anexo ${resultado.anexo})`
-                                : ""}
-                            </td>
-                            <td className="p-3 text-right font-semibold">
-                              R$ {resultado.pj.simples.toFixed(2)}
-                            </td>
-                          </tr>
-                          <tr>
-                            <td className="p-3 font-semibold">
-                              INSS sobre pró-labore (PJ)
-                            </td>
-                            <td className="p-3">
-                              R$ {resultado.pj.salarioBase.toFixed(2)}
-                            </td>
-                            <td className="p-3">{resultado.pj.aliquotaInss}</td>
-                            <td className="p-3 text-right font-semibold">
-                              R$ {resultado.pj.inss.toFixed(2)}
-                            </td>
-                          </tr>
-                        </tbody>
-                      </table>
-                    </div>
-                    <p className="mt-2 text-xs text-gray-500">
-                      Base PF = faturamento de R$ {resultado.renda.toFixed(2)}{" "}
-                      menos custos dedutíveis de R${" "}
-                      {resultado.custos.toFixed(2)}. O IRPF considera a faixa e
-                      a parcela a deduzir exibidas acima.
-                      {resultado.fatorR !== undefined &&
-                        ` Fator R de ${(resultado.fatorR * 100).toFixed(2)}%, aplicado ao Anexo ${resultado.anexo}.`}
-                    </p>
-                  </section>
-                </div>
-
-                <div className="px-6 md:px-8 pb-8 pt-4 flex flex-col gap-4 border-t border-gray-200">
-                  <button
-                    onClick={gerarPDF}
-                    disabled={gerandoPdf}
-                    className={`w-full bg-naf-blue text-white font-bold py-3 rounded-xl transition-all duration-[400ms] shadow-md flex items-center justify-center gap-2 cursor-pointer ${gerandoPdf ? "opacity-70 cursor-wait" : "hover:bg-[#0c1825] hover:-translate-y-1"}`}
+              <div className="px-6 md:px-8 pb-8 pt-4 flex flex-col gap-4 border-t border-gray-200">
+                <button
+                  onClick={gerarPDF}
+                  disabled={gerandoPdf}
+                  className={`w-full bg-naf-blue text-white font-bold py-3 rounded-xl transition-all duration-[400ms] shadow-md flex items-center justify-center gap-2 cursor-pointer ${gerandoPdf ? "opacity-70 cursor-wait" : "hover:bg-[#0c1825] hover:-translate-y-1"}`}
+                >
+                  <svg
+                    className={`w-5 h-5 ${gerandoPdf ? "animate-bounce" : ""}`}
+                    fill="none"
+                    stroke="currentColor"
+                    viewBox="0 0 24 24"
                   >
-                    <svg
-                      className={`w-5 h-5 ${gerandoPdf ? "animate-bounce" : ""}`}
-                      fill="none"
-                      stroke="currentColor"
-                      viewBox="0 0 24 24"
-                    >
-                      <path
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        strokeWidth="2"
-                        d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"
-                      ></path>
-                    </svg>
-                    {gerandoPdf
-                      ? "Gerando PDF..."
-                      : "Baixar Relatório Oficial em PDF"}
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      strokeWidth="2"
+                      d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"
+                    ></path>
+                  </svg>
+                  {gerandoPdf
+                    ? "Gerando PDF..."
+                    : "Baixar Relatório Oficial em PDF"}
+                </button>
+                {erroPdf && (
+                  <p
+                    role="alert"
+                    className="text-center text-sm font-medium text-naf-red"
+                  >
+                    {erroPdf}
+                  </p>
+                )}
+
+                <div className="text-center mt-2">
+                  <button
+                    onClick={() => setMostrarEmail(!mostrarEmail)}
+                    className="text-sm font-bold text-gray-500 hover:text-naf-blue transition-colors underline cursor-pointer bg-transparent border-none"
+                  >
+                    Deseja enviar os resultados para o seu e-mail?
                   </button>
-                  {erroPdf && (
-                    <p
-                      role="alert"
-                      className="text-center text-sm font-medium text-nafring-naf-red"
-                    >
-                      {erroPdf}
-                    </p>
-                  )}
-
-                  <div className="text-center mt-2">
-                    <button
-                      onClick={() => setMostrarEmail(!mostrarEmail)}
-                      className="text-sm font-bold text-gray-500 hover:text-naf-blue transition-colors underline cursor-pointer bg-transparent border-none"
-                    >
-                      Deseja enviar os resultados para o seu e-mail?
-                    </button>
-                  </div>
-
-                  {mostrarEmail && (
-                    <div className="mt-2 space-y-3 p-4 bg-white border border-gray-300 rounded-xl shadow-sm">
-                      <label
-                        htmlFor="email"
-                        className="block text-sm font-medium text-naf-blue"
-                      >
-                        Qual e-mail deve receber a simulação?
-                      </label>
-                      <div className="flex flex-col sm:flex-row gap-2">
-                        <input
-                          id="email"
-                          type="email"
-                          value={email}
-                          ref={inputEmailRef}
-                          onChange={(e) => setEmail(e.target.value)}
-                          placeholder="contato@exemplo.com"
-                          className={`flex-grow border border-gray-300 px-4 py-2 rounded-xl focus:ring-2 focus:ring-naf-blue ${errors.email ? "focus:ring-naf-red" : ""} outline-none text-sm`}
-                          aria-invalid={errors.email}
-                          aria-errormessage="erro_email"
-                        />
-                        <button
-                          onClick={enviarEmail}
-                          className="bg-naf-red ring-2 ring-naf-blue outline-none text-white px-6 py-2 rounded-xl hover:bg-[#a62b18] transition text-sm font-bold cursor-pointer shadow-sm"
-                        >
-                          Enviar Agora
-                        </button>
-                      </div>
-                      {errors.email && (
-                        <p
-                          id="erro_email"
-                          className="text-naf-red text-sm font-medium"
-                        >
-                          {errors.email}
-                        </p>
-                      )}
-                      {mensagemEnvio && (
-                        <p className="text-sm font-bold text-green-600">
-                          {mensagemEnvio}
-                        </p>
-                      )}
-                    </div>
-                  )}
                 </div>
 
-                <div className="px-6 md:px-8 pb-8 pt-6 border-t border-gray-200 bg-white rounded-b-3xl">
-                  <div className="text-center mb-4">
-                    <h4 className="font-bold text-naf-blue uppercase tracking-wider text-sm flex items-center justify-center gap-2">
-                      <svg
-                        className="w-5 h-5 text-nafring-naf-red"
-                        fill="currentColor"
-                        viewBox="0 0 20 20"
+                {mostrarEmail && (
+                  <div className="mt-2 space-y-3 p-4 bg-white border border-gray-300 rounded-xl shadow-sm">
+                    <label
+                      htmlFor="email"
+                      className="block text-sm font-medium text-naf-blue"
+                    >
+                      Qual e-mail deve receber a simulação?
+                    </label>
+                    <div className="flex flex-col sm:flex-row gap-2">
+                      <input
+                        id="email"
+                        type="email"
+                        value={email}
+                        ref={inputEmailRef}
+                        onChange={(e) => setEmail(e.target.value)}
+                        placeholder="contato@exemplo.com"
+                        className={`flex-grow border border-gray-300 px-4 py-2 rounded-xl focus:ring-2 focus:ring-naf-blue ${errors.email ? "focus:ring-naf-red" : ""} outline-none text-sm`}
+                        aria-invalid={errors.email}
+                        aria-errormessage="erro_email"
+                      />
+                      <button
+                        onClick={enviarEmail}
+                        className="bg-naf-red ring-2 ring-naf-blue outline-none text-white px-6 py-2 rounded-xl hover:bg-[#a62b18] transition text-sm font-bold cursor-pointer shadow-sm"
                       >
-                        <path
-                          fillRule="evenodd"
-                          d="M10 18a8 8 0 100-16 8 8 0 000 16zM9.555 7.168A1 1 0 008 8v4a1 1 0 001.555.832l3-2a1 1 0 000-1.664l-3-2z"
-                          clipRule="evenodd"
-                        />
-                      </svg>
-                      Conteúdo Recomendado Para Você
-                    </h4>
-                    <p className="text-sm text-gray-500">
-                      Separamos este vídeo do Sebrae para te ajudar a entender
-                      melhor o regime {resultado.siglaVencedora}.
-                    </p>
-                  </div>
-
-                  <div className="aspect-video w-full max-w-2xl mx-auto rounded-xl overflow-hidden shadow-lg border border-gray-200">
-                    {resultado.siglaVencedora === "PJ" ? (
-                      <iframe
-                        className="w-full h-full"
-                        src="https://www.youtube.com/embed/yMlNDLDlk2c"
-                        title="Como funciona o Simples Nacional"
-                        frameBorder="0"
-                        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                        allowFullScreen
-                      ></iframe>
-                    ) : (
-                      <iframe
-                        className="w-full h-full"
-                        src="https://www.youtube.com/embed/QtPQq3di4xI"
-                        title="Como fazer o Carnê-Leão e Livro Caixa"
-                        frameBorder="0"
-                        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                        allowFullScreen
-                      ></iframe>
+                        Enviar Agora
+                      </button>
+                    </div>
+                    {errors.email && (
+                      <p
+                        id="erro_email"
+                        className="text-naf-red text-sm font-medium"
+                      >
+                        {errors.email}
+                      </p>
+                    )}
+                    {mensagemEnvio && (
+                      <p className="text-sm font-bold text-green-600">
+                        {mensagemEnvio}
+                      </p>
                     )}
                   </div>
+                )}
+              </div>
+
+              <div className="px-6 md:px-8 pb-8 pt-6 border-t border-gray-200 bg-white rounded-b-3xl">
+                <div className="text-center mb-4">
+                  <h4 className="font-bold text-naf-blue uppercase tracking-wider text-sm flex items-center justify-center gap-2">
+                    <svg
+                      className="w-5 h-5 text-naf-red"
+                      fill="currentColor"
+                      viewBox="0 0 20 20"
+                    >
+                      <path
+                        fillRule="evenodd"
+                        d="M10 18a8 8 0 100-16 8 8 0 000 16zM9.555 7.168A1 1 0 008 8v4a1 1 0 001.555.832l3-2a1 1 0 000-1.664l-3-2z"
+                        clipRule="evenodd"
+                      />
+                    </svg>
+                    Conteúdo Recomendado Para Você
+                  </h4>
+                  <p className="text-sm text-gray-500">
+                    Separamos este vídeo do Sebrae para te ajudar a entender
+                    melhor o regime {resultado.siglaVencedora}.
+                  </p>
+                </div>
+
+                <div className="aspect-video w-full max-w-2xl mx-auto rounded-xl overflow-hidden shadow-lg border border-gray-200">
+                  {resultado.siglaVencedora === "PJ" ? (
+                    <iframe
+                      className="w-full h-full"
+                      src="https://www.youtube.com/embed/yMlNDLDlk2c"
+                      title="Como funciona o Simples Nacional"
+                      frameBorder="0"
+                      allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                      allowFullScreen
+                    ></iframe>
+                  ) : (
+                    <iframe
+                      className="w-full h-full"
+                      src="https://www.youtube.com/embed/QtPQq3di4xI"
+                      title="Como fazer o Carnê-Leão e Livro Caixa"
+                      frameBorder="0"
+                      allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                      allowFullScreen
+                    ></iframe>
+                  )}
                 </div>
               </div>
-            )
+            </div>
           )}
         </div>
       </main>

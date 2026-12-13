@@ -8,6 +8,7 @@ const tributosFixosRoutes = require('./routes/tributosFixosRoutes');
 const tributosComFaixasRoutes = require('./routes/tributosComFaixasRoutes');
 const tributosVariaveisRoutes = require('./routes/tributosVariaveisRoutes');
 const aliquotasISSRoutes = require('./routes/aliquotasISSRoutes');
+const simulacaoRoutes = require('./routes/simulacaoRoutes');
 
 const app = express();
 const PORT = process.env.BACKEND_PORT || 3000;
@@ -23,6 +24,7 @@ app.use('/tributosFixos', tributosFixosRoutes);
 app.use('/tributosComFaixas', tributosComFaixasRoutes);
 app.use('/tributosVariaveis', tributosVariaveisRoutes);
 app.use('/aliquotasISS', aliquotasISSRoutes);
+app.use('/simulacoes', simulacaoRoutes);
 
 app.get('/health', (req, res) => {
   res.json({

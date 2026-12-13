@@ -8,6 +8,8 @@ function CalculoPF() {
   const [renda, setRenda] = useState("");
   const [custos, setCustos] = useState("");
   const [resultado, setResultado] = useState(null);
+  const [erroCalculo, setErroCalculo] = useState("");
+  const [carregando, setCarregando] = useState(false);
   const [errors, setErrors] = useState({});
   const [isVisible, setIsVisible] = useState(false);
 
@@ -17,6 +19,9 @@ function CalculoPF() {
   const [showTooltipRenda, setShowTooltipRenda] = useState(false);
   const [showTooltipCustos, setShowTooltipCustos] = useState(false);
   const [profissao, setProfissao] = useState("psicologo");
+  const [folha12, setFolha12] = useState("");
+  const [receita12, setReceita12] = useState("");
+  const profissoesFatorR = ["medico", "dentista"];
   /*
     As variáveis abaixo (inputRendaMensalRef, inputCustosRef, inputFolhaMensalRef, inputEmailRef), são usadas no alerta das mensagens de erro pelos leitores de tela. O hook useRef pode ser usado particularmente para manipular a DOM. Nesse contexto de acessiblidade, os leitores de tela só conseguem ler as mensagens de erro se os inputs (com erros) estiverem com o atributo focus ativo, portanto, na ocorrência de algum erro, através das variáveis abaixo o atributo focus é ativado nos respectivos inputs.
 
@@ -25,6 +30,8 @@ function CalculoPF() {
   */
   const inputRendaMensalRef = useRef(null);
   const inputCustosRef = useRef(null);
+  const inputFolhaRef = useRef(null);
+  const inputReceitaRef = useRef(null);
   const inputEmailRef = useRef(null);
 
   const token = localStorage.getItem("token");
@@ -43,29 +50,35 @@ function CalculoPF() {
     return () => clearTimeout(timer);
   }, []);
 
-  const rendaNum = parseFloat(renda);
-  const custosNum = parseFloat(custos);
+  const rendaNum = Number(renda);
+  const custosNum = custos === "" ? 0 : Number(custos);
+  const folhaNum = folha12 === "" ? Number.NaN : Number(folha12);
+  const receitaNum = receita12 === "" ? Number.NaN : Number(receita12);
 
   const validateForm = () => {
     const newErrors = {};
 
-    if (!rendaNum) {
+    if (!Number.isFinite(rendaNum) || rendaNum <= 0) {
       inputRendaMensalRef.current.focus();
-      newErrors.renda = "Por favor, preencha o campo de renda.";
-    } else if (rendaNum > 15000) {
-      inputRendaMensalRef.current.focus();
-      newErrors.renda = "A renda mensal máxima permitido é R$ 15.000,00";
-    } else if (isNaN(rendaNum)) {
-      inputRendaMensalRef.current.focus();
-      newErrors.custos = "Por favor, insira valores válidos.";
+      newErrors.renda = "Informe uma renda mensal válida maior que zero.";
     }
 
-    if (!custosNum) {
+    if (!Number.isFinite(custosNum) || custosNum < 0) {
       inputCustosRef.current.focus();
-      newErrors.custos = "Por favor, preencha o campo de despesas.";
-    } else if (isNaN(custosNum)) {
-      inputCustosRef.current.focus();
-      newErrors.custos = "Por favor, insira valores válidos.";
+      newErrors.custos = "Informe custos mensais válidos e não negativos.";
+    }
+
+    if (profissoesFatorR.includes(profissao)) {
+      if (!Number.isFinite(folhaNum) || folhaNum < 0) {
+        inputFolhaRef.current.focus();
+        newErrors.folha12 =
+          "Informe a folha acumulada dos últimos 12 meses, incluindo pró-labore.";
+      }
+      if (!Number.isFinite(receitaNum) || receitaNum <= 0) {
+        inputReceitaRef.current.focus();
+        newErrors.receita12 =
+          "Informe uma receita bruta válida dos últimos 12 meses.";
+      }
     }
 
     return newErrors;
@@ -80,49 +93,31 @@ function CalculoPF() {
     }
 
     setErrors({});
+    setErroCalculo("");
+    setResultado(null);
+    setCarregando(true);
 
     try {
-      const response = await api.post("/calculos", {
-        tipoProfissao: profissao,
-        faturamento: rendaNum,
-        custos: custosNum,
+      const response = await api.post("/simulacoes", {
+        profissao,
+        rendaMensal: rendaNum,
+        custosMensais: custosNum,
+        ...(profissoesFatorR.includes(profissao) && {
+          folha12: folhaNum,
+          receita12: receitaNum,
+        }),
       });
-
-      const { impostoPF } = response.data.calculo;
-      const base = rendaNum - custosNum;
-
-      let faixa = "Isento";
-      let parcelaDedutivel = 0;
-
-      if (base <= 2428.8) faixa = "Isento";
-      else if (base <= 2826.65) {
-        faixa = "7,5%";
-        parcelaDedutivel = 182.16;
-      } else if (base <= 3751.05) {
-        faixa = "15%";
-        parcelaDedutivel = 394.16;
-      } else if (base <= 4664.68) {
-        faixa = "22,5%";
-        parcelaDedutivel = 675.49;
-      } else {
-        faixa = "27,5%";
-        parcelaDedutivel = 908.73;
-      }
-
-      setResultado({
-        base,
-        faixa,
-        imposto: impostoPF,
-        parcelaDedutivel,
-      });
+      setResultado(response.data.comparativo.pf);
 
       setMostrarEmail(false);
       setMensagemEnvio("");
     } catch (error) {
       console.error("Erro ao salvar cálculo PF:", error);
-      const msg =
-        error.response?.data?.error || "Erro ao processar cálculo no servidor.";
-      setResultado(msg);
+      setErroCalculo(
+        error.response?.data?.error || "Erro ao processar cálculo no servidor.",
+      );
+    } finally {
+      setCarregando(false);
     }
   };
 
@@ -227,7 +222,6 @@ function CalculoPF() {
                 value={renda}
                 ref={inputRendaMensalRef}
                 onChange={(e) => setRenda(e.target.value)}
-                max="15000"
                 placeholder="Ex: 3000"
                 className={`w-full border border-naf-gray px-4 py-2 rounded-xl focus:ring-2 focus:ring-naf-blue ${errors.renda ? "focus:ring-naf-red" : ""} outline-none transition delay-[80ms] duration-[400ms] ease-in-out hover:shadow-sm`}
                 aria-invalid={errors.renda}
@@ -284,6 +278,7 @@ function CalculoPF() {
               <input
                 id="custos_dedutiveis"
                 type="number"
+                min="0"
                 value={custos}
                 ref={inputCustosRef}
                 onChange={(e) => setCustos(e.target.value)}
@@ -302,16 +297,82 @@ function CalculoPF() {
               )}
             </div>
 
+            {profissoesFatorR.includes(profissao) && (
+              <>
+                <div>
+                  <label
+                    htmlFor="folha_pagamento_pf"
+                    className="block mb-1 text-sm font-medium text-naf-blue"
+                  >
+                    Folha e pró-labore dos últimos 12 meses (R$)
+                  </label>
+                  <input
+                    id="folha_pagamento_pf"
+                    type="number"
+                    min="0"
+                    value={folha12}
+                    ref={inputFolhaRef}
+                    onChange={(e) => setFolha12(e.target.value)}
+                    className={`w-full border border-naf-gray px-4 py-2 rounded-xl focus:ring-2 focus:ring-naf-blue ${errors.folha12 ? "focus:ring-naf-red" : ""} outline-none`}
+                    aria-invalid={Boolean(errors.folha12)}
+                    aria-errormessage="erro_folha_pf"
+                  />
+                  {errors.folha12 && (
+                    <p
+                      id="erro_folha_pf"
+                      className="text-naf-red text-sm mt-1 font-medium"
+                    >
+                      {errors.folha12}
+                    </p>
+                  )}
+                </div>
+                <div>
+                  <label
+                    htmlFor="receita_12_pf"
+                    className="block mb-1 text-sm font-medium text-naf-blue"
+                  >
+                    Receita bruta dos últimos 12 meses (R$)
+                  </label>
+                  <input
+                    id="receita_12_pf"
+                    type="number"
+                    min="0"
+                    value={receita12}
+                    ref={inputReceitaRef}
+                    onChange={(e) => setReceita12(e.target.value)}
+                    className={`w-full border border-naf-gray px-4 py-2 rounded-xl focus:ring-2 focus:ring-naf-blue ${errors.receita12 ? "focus:ring-naf-red" : ""} outline-none`}
+                    aria-invalid={Boolean(errors.receita12)}
+                    aria-errormessage="erro_receita_12_pf"
+                  />
+                  {errors.receita12 && (
+                    <p
+                      id="erro_receita_12_pf"
+                      className="text-naf-red text-sm mt-1 font-medium"
+                    >
+                      {errors.receita12}
+                    </p>
+                  )}
+                </div>
+              </>
+            )}
+
             <div
               className={`transition-all duration-[700ms] ease-out delay-[900ms] ${isVisible ? "opacity-100 translate-y-0" : "opacity-0 translate-y-5"}`}
             >
               <button
                 onClick={calcularIRPF}
-                className="w-full bg-naf-blue text-white font-bold py-3 rounded-xl hover:bg-[#0c1825] hover:scale-105 outline-none focus:ring-4 focus:ring-naf-red  transition-all duration-[400ms] ease-out shadow-md"
+                disabled={carregando}
+                className="w-full bg-naf-blue text-white font-bold py-3 rounded-xl hover:bg-[#0c1825] hover:scale-105 outline-none focus:ring-4 focus:ring-naf-red transition-all duration-[400ms] ease-out shadow-md disabled:opacity-60 disabled:cursor-not-allowed"
               >
-                Calcular
+                {carregando ? "Calculando..." : "Calcular"}
               </button>
             </div>
+
+            {erroCalculo && (
+              <p role="alert" className="text-naf-red text-sm font-medium">
+                {erroCalculo}
+              </p>
+            )}
 
             {resultado && (
               <div
@@ -328,7 +389,11 @@ function CalculoPF() {
                     </p>
                     <p>
                       <strong>Parcela a deduzir:</strong> R${" "}
-                      {resultado.parcelaDedutivel.toFixed(2)}
+                      {resultado.parcelaDeduzir.toFixed(2)}
+                    </p>
+                    <p>
+                      <strong>Redutor Lei 15.270/2025:</strong> R${" "}
+                      {resultado.redutorLei15270.toFixed(2)}
                     </p>
                   </div>
                   <p className="text-lg font-bold text-naf-red mt-3 pt-3 border-t border-naf-gray/30">
