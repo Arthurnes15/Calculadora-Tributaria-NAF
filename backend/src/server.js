@@ -1,7 +1,6 @@
 const express = require('express');
 const cors = require('cors');
 const authRoutes = require('./routes/authRoutes');
-const calculoRoutes = require('./routes/calculoRoutes');
 const profissoesRoutes = require('./routes/profissoesRoutes');
 const tributosRoutes = require('./routes/tributosRoutes');
 const tributosFixosRoutes = require('./routes/tributosFixosRoutes');
@@ -17,7 +16,6 @@ app.use(cors());
 app.use(express.json());
 
 app.use('/auth', authRoutes);
-app.use('/calculos', calculoRoutes);
 app.use('/profissoes', profissoesRoutes);
 app.use('/tributos', tributosRoutes);
 app.use('/tributosFixos', tributosFixosRoutes);
