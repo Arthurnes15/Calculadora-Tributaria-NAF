@@ -69,6 +69,12 @@ const simulacaoController = {
           'A renda mensal deve ser um valor maior que zero.',
         );
       }
+      if (!Number.isFinite(rendaMensal) || rendaMensal > 15000) {
+        return erroValidacao(
+          res,
+          'A renda mensal nao deve ser maior que R$ 15.000,00',
+        );
+      }
       if (!Number.isFinite(custosMensais) || custosMensais < 0) {
         return erroValidacao(
           res,
